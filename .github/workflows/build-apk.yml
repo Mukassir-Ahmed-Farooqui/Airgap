@@ -4,6 +4,9 @@ on:
   push:
     branches: [build-apk]
 
+permissions:
+  contents: write
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -55,3 +58,10 @@ jobs:
         with:
           name: Airgap-1.0.0-apk
           path: Airgap-1.0.0.apk
+
+      - name: Publish APK as a pre-release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release delete apk-1.0.0 --yes --cleanup-tag || true
+          gh release create apk-1.0.0 Airgap-1.0.0.apk --prerelease --target "${{ github.sha }}" --title "Airgap 1.0.0 APK" --notes "Full app (stage 10), signed with a demo key."
