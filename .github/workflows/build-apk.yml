@@ -1,0 +1,57 @@
+name: Build APK
+
+on:
+  push:
+    branches: [build-apk]
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: |
+            17
+            21
+
+      - name: Install NDK, CMake and platform
+        run: |
+          SDKM="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          [ -x "$SDKM" ] || SDKM=$(ls -d "$ANDROID_HOME"/cmdline-tools/*/bin/sdkmanager | sort -V | tail -1)
+          echo "ANDROID_SDK_ROOT=$ANDROID_HOME" >> "$GITHUB_ENV"
+          yes | "$SDKM" --licenses > /dev/null || true
+          "$SDKM" "ndk;27.2.12479018" "cmake;3.31.6" "build-tools;36.0.0"
+          PLAT=$("$SDKM" --list 2>/dev/null | grep -oE 'platforms;android-37(\.[0-9]+)?' | sort -V | tail -1)
+          if [ -n "$PLAT" ]; then "$SDKM" "$PLAT"; fi
+
+      - name: Vulkan and SPIR-V headers
+        run: |
+          git clone --depth 1 https://github.com/KhronosGroup/Vulkan-Headers.git
+          git clone --depth 1 https://github.com/KhronosGroup/SPIRV-Headers.git
+          cmake -S SPIRV-Headers -B SPIRV-Headers/build -DCMAKE_INSTALL_PREFIX="$PWD/SPIRV-Headers/install"
+          cmake --install SPIRV-Headers/build
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Build release APK (stage 10, full app)
+        run: ./gradlew --no-configuration-cache :app:assembleRelease -PreleaseStage=10
+
+      - name: Sign APK
+        run: |
+          BT="$ANDROID_HOME/build-tools/36.0.0"
+          APK=$(ls app/build/outputs/apk/release/*.apk | head -1)
+          keytool -genkeypair -keystore demo.jks -storepass android -keypass android -alias demo -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Airgap Demo"
+          "$BT/zipalign" -f -p 4 "$APK" aligned.apk
+          "$BT/apksigner" sign --ks demo.jks --ks-pass pass:android --out Airgap-1.0.0.apk aligned.apk
+          "$BT/apksigner" verify Airgap-1.0.0.apk
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Airgap-1.0.0-apk
+          path: Airgap-1.0.0.apk
